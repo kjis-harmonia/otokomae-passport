@@ -181,7 +181,7 @@ export const CUSTOMER_GUIDE_TASKS: GuideTask[] = [
       { target: g('gauge-goals'), optional: true, text: '狙う景品を押してください', sub: '上ほど高い景品で、必要なポイントが多くなります。あとから「変える」で選び直せます。' },
       {
         target: g('gauge-month'), optional: true, next: true, read: true, text: 'ガチャを回すと、ここが 0.1pt ずつたまります',
-        sub: 'ひと月 1pt まで。その月にご来店があると、景品のメーターに入ります。',
+        sub: 'ひと月 1pt まで。その月にガチャ券を使ってご来店されると、景品のメーターに入ります。',
       },
       {
         target: g('gauge'), next: true, read: true, text: 'ご来店でも、景品のメーターがたまります',
