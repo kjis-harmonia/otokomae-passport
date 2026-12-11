@@ -1,0 +1,39 @@
+# 変更を出すたびに点検を自動で流す（12/11 総点検「点検は人が流さないと動かない」の対策）
+#   型・組み立て・部品の試験・お客様の操作の通し試験（合成データ・模擬の窓口だけ。本番・Staging・有料 API には触らない）
+name: checks
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: 型のチェック
+        run: npx tsc -p tsconfig.app.json --noEmit
+      - name: 組み立て
+        run: npx vite build
+      - name: 部品の試験
+        run: node --test scripts/*.test.mjs
+      - name: 銀ちゃんの予約の会話
+        run: node scripts/johnny-booking-regression.mjs
+      - name: 通し試験の準備（Playwright）
+        run: |
+          npm i --no-save --no-audit --no-fund playwright@1.61.1
+          npx playwright install --with-deps chromium
+      - name: お客様の操作の通し試験
+        run: node scripts/app-entry-regression.mjs
+      - name: ガチャの画面の通し試験
+        run: node scripts/gacha-browser-regression.mjs
