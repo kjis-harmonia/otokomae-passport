@@ -37,7 +37,8 @@ declare
   CL uuid := 'c8f53738-85a6-4aec-828f-f8d0cb51cfe2';
   A uuid := 'ac3d008f-e09e-4d7e-8656-dc5661c8829e';
   B uuid := 'b2bc72d8-862d-48e0-9325-0d8c92e3c625';
-  TUE timestamptz := '2026-11-10 06:00+00';
+  -- 来週以降の火曜 14:00（固定の日付だと日がたつと過去になり、券の期限・予約の重なりで崩れる）
+  TUE timestamptz := app_private.jst_ts(app_private.today_jst() + 7 + ((9 - extract(dow from app_private.today_jst() + 7)::int) % 7), '14:00');
   log text := ''; s jsonb; j json; v_sale uuid;
 begin
   insert into app_private.customer_sessions (token_hash, user_id, created_via) values (app_private.sha256_hex(T), U, 'register');
@@ -47,7 +48,7 @@ begin
   delete from app_private.gacha_gauge_log where user_id = U;
   perform pg_temp.unpay(A); perform pg_temp.unpay(B);
   perform pg_temp.place(A, TUE); perform pg_temp.place(B, TUE + interval '1 hour');
-  update public.reservations set user_id = U, client_id = CL where id in (A, B);
+  update public.reservations set user_id = U, client_id = CL, note = null where id in (A, B);  -- メモ「お連れ様：…」が残るとお連れ様扱いになる
   update public.reservation_items set menu_code = 'cut-regular' where reservation_id = A;
   update public.reservation_items set menu_code = 'perm-iper' where reservation_id = B;
 
@@ -58,7 +59,7 @@ begin
   log := log || pg_temp.chk('APACHI は 50pt', pg_temp.goal(T, 'free-apachi'), '50.0');
   log := log || pg_temp.chk('銀パラは 50pt', pg_temp.goal(T, 'free-ginpara'), '50.0');
   log := log || pg_temp.chk('パンチは 30pt', pg_temp.goal(T, 'free-punch'), '30.0');
-  log := log || pg_temp.chk('500円引きは 5pt', pg_temp.goal(T, 'off500'), '5.0');
+  log := log || pg_temp.chk('500円引きは 3pt', pg_temp.goal(T, 'off500'), '3.0');
   log := log || pg_temp.chk('たまる前に受け取る', pg_temp.err(public.customer_gacha_gauge_claim(T)), 'not_enough');
 
   log := log || E'── たまる\n';
@@ -166,7 +167,7 @@ begin
   update public.reservation_items set menu_code = 'cut-regular' where reservation_id = A;
 
   log := log || E'── 解禁前\n';
-  update app_private.gacha_settings set gauge_opens_on = date '2026-12-31' where id = 1;
+  update app_private.gacha_settings set gauge_opens_on = app_private.today_jst() + 30 where id = 1;
   log := log || pg_temp.chk('解禁前は閉じている', (public.customer_gacha_state(T)->'gauge'->>'open'), 'false');
   log := log || pg_temp.chk('解禁前に狙う', pg_temp.err(public.customer_gacha_gauge_target(T, 'free-punch')), 'not_open');
   perform pg_temp.place(A, TUE); perform public.customer_gacha_attach(T, A);

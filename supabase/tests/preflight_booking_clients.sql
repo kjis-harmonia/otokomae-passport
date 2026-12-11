@@ -33,20 +33,25 @@ begin
   insert into public.staff_menu_capabilities (staff_id, menu_id) values (v_staff_id, v_menu_id) on conflict do nothing;
   -- 20261006 以降、予約できるのは booking_enabled（所要時間・担当あり）のサービスだけ
   update public.service_menus set is_active = true, duration_min = 30, buffer_after_min = 0, booking_enabled = true where id = v_menu_id;
-  insert into public.staff_shift_templates (staff_id, weekday, start_time, end_time)
-  values (v_staff_id, extract(dow from v_date)::int, time '09:00', time '18:00')
-  on conflict (staff_id, weekday) do update set start_time = excluded.start_time, end_time = excluded.end_time;
+  -- 銀二郎の 9:00 が空いている日を探す（Staging は実際の休み・予約が入っているので、決まった日だと埋まっていることがある）
+  for v_try in 3..30 loop
+    v_date := app_private.today_jst() + v_try;
+    insert into public.staff_shift_templates (staff_id, weekday, start_time, end_time)
+    values (v_staff_id, extract(dow from v_date)::int, time '09:00', time '18:00')
+    on conflict (staff_id, weekday) do update set start_time = excluded.start_time, end_time = excluded.end_time;
 
-  v_start := app_private.jst_ts(v_date, time '09:00');
-  v_res := public.staff_create_reservation(v_staff, jsonb_build_object(
-    'starts_at', v_start,
-    'menu_codes', jsonb_build_array('maintenance-ginjiro'),
-    'staff_id', v_staff_id,
-    'customer_name', 'Preflight Booking',
-    'customer_phone', '080-0000-0000',
-    'source', 'phone',
-    'note', 'preflight'
-  ), 'Preflight');
+    v_start := app_private.jst_ts(v_date, time '09:00');
+    v_res := public.staff_create_reservation(v_staff, jsonb_build_object(
+      'starts_at', v_start,
+      'menu_codes', jsonb_build_array('maintenance-ginjiro'),
+      'staff_id', v_staff_id,
+      'customer_name', 'Preflight Booking',
+      'customer_phone', '080-0000-0000',
+      'source', 'phone',
+      'note', 'preflight'
+    ), 'Preflight');
+    exit when v_res->>'error' is null;
+  end loop;
   if v_res->>'error' is not null then raise exception 'booking_create_failed: %', v_res; end if;
   v_res_id := (v_res->>'id')::uuid;
   select client_id into v_client from public.reservations where id = v_res_id;

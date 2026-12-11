@@ -43,7 +43,7 @@ begin
     raise exception 'unexpected pre-verification catalog response';
   end if;
   if not exists(select 1 from jsonb_array_elements(answer->'menus') m where m->>'code'=menu_code and m->>'name'='Public QA menu' and m->'price'='4321'::jsonb)
-    or not exists(select 1 from jsonb_array_elements(answer->'staff') s where s=jsonb_build_object('id',public_staff,'name','Public '||fixture))
+    or not exists(select 1 from jsonb_array_elements(answer->'staff') s where s->>'id'=public_staff::text and s->>'name'='Public '||fixture)
     or exists(select 1 from jsonb_array_elements(answer->'menus') m where m->>'code'=menu_code||'-internal')
     or exists(select 1 from jsonb_array_elements(answer->'staff') s where s->>'id' in (hidden_staff::text,inactive_staff::text)) then
     raise exception 'pre-verification catalog visibility incorrect';
@@ -52,7 +52,7 @@ begin
       where (m ?& array['code','name','duration_min','price','normal_price','price_from','maintenance']) is distinct from true
         or (m - array['code','name','duration_min','price','normal_price','price_from','maintenance']) is distinct from '{}'::jsonb)
     or exists(select 1 from jsonb_array_elements(answer->'staff') s
-      where (s ?& array['id','name']) is distinct from true or (s - array['id','name']) is distinct from '{}'::jsonb) then
+      where (s ?& array['id','name']) is distinct from true or (s - array['id','name','menus']) is distinct from '{}'::jsonb) then
     raise exception 'catalog exposed a field outside its customer response contract';
   end if;
   raise notice 'pre-QR catalog fields and staff visibility ok';

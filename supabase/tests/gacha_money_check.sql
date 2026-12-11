@@ -33,7 +33,10 @@ declare
   B uuid := 'b2bc72d8-862d-48e0-9325-0d8c92e3c625';   -- アイパー 9,000
   X uuid := 'fa8c9b15-3dd9-4e15-8821-774a071c05b5';   -- ほかの会員の予約
   ST text := 'gacha-suite-staff-0123456789abcdef0123456789';
-  TUE timestamptz := '2026-11-10 06:00+00'; SAT timestamptz := '2026-11-07 06:00+00'; HOL timestamptz := '2026-11-23 06:00+00';
+  -- 来週以降の火曜・その週の土曜・この先の平日の祝日（固定の日付だと日がたつと過去になる）
+  TUE timestamptz := app_private.jst_ts(app_private.today_jst() + 7 + ((9 - extract(dow from app_private.today_jst() + 7)::int) % 7), '14:00');
+  SAT timestamptz := TUE + interval '4 days';
+  HOL timestamptz := (select app_private.jst_ts(min(h.day), '14:00') from app_private.holidays h where h.day > app_private.today_jst() + 1 and extract(isodow from h.day) < 6);
   cut jsonb := jsonb_build_array(jsonb_build_object('source', 'reservation', 'ref_id', 'cut-regular', 'name', '通常カット', 'category', 'menu', 'unit_price', 4000, 'quantity', 1, 'discount', 0));
   iper jsonb := jsonb_build_array(jsonb_build_object('source', 'reservation', 'ref_id', 'perm-iper', 'name', 'アイパー', 'category', 'menu', 'unit_price', 9000, 'quantity', 1, 'discount', 0));
   log text := ''; j json; s jsonb; s2 jsonb; v_acc uuid; v_bal int; v_bal0 int; v_sale uuid;
@@ -43,7 +46,7 @@ begin
   update app_private.gacha_settings set repeat = false where id = 1;
   delete from app_private.gacha_holdings where user_id = U;
   perform pg_temp.place(A, TUE); perform pg_temp.place(B, TUE + interval '1 hour');
-  update public.reservations set user_id = U, client_id = CL where id in (A, B);
+  update public.reservations set user_id = U, client_id = CL, note = null where id in (A, B);
 
   log := log || E'── 付ける（予約の確認）\n';
   log := log || pg_temp.chk('券なし', pg_temp.err(public.customer_gacha_attach(T, A)), 'no_ticket');
@@ -53,12 +56,12 @@ begin
   log := log || pg_temp.chk('キャンセル済みの予約', pg_temp.err(public.customer_gacha_attach(T, A)), 'not_found');
   perform pg_temp.place(A, SAT);
   log := log || pg_temp.chk('平日のみの券を土曜に', pg_temp.err(public.customer_gacha_attach(T, A)), 'weekday');
-  perform pg_temp.place(A, HOL);
-  log := log || pg_temp.chk('平日のみの券を祝日（11/23）に', pg_temp.err(public.customer_gacha_attach(T, A)), 'weekday');
+  perform pg_temp.place(A, HOL); update app_private.gacha_holdings set expires_at = HOL + interval '1 day' where user_id = U;  -- 祝日が券の期限より先でも「平日のみ」で断られるのを見る
+  log := log || pg_temp.chk('平日のみの券を祝日に', pg_temp.err(public.customer_gacha_attach(T, A)), 'weekday');
   perform pg_temp.place(A, TUE);
-  update app_private.gacha_holdings set expires_at = '2026-11-08 15:00+00' where user_id = U;
+  update app_private.gacha_holdings set expires_at = TUE - interval '1 day' where user_id = U;
   log := log || pg_temp.chk('予約の日には期限切れ', pg_temp.err(public.customer_gacha_attach(T, A)), 'expired');
-  update app_private.gacha_holdings set expires_at = '2026-12-04 15:00+00' where user_id = U;
+  update app_private.gacha_holdings set expires_at = TUE + interval '7 days' where user_id = U;
   update public.reservation_items set menu_code = 'maintenance' where reservation_id = A;
   log := log || pg_temp.chk('割引券をメンテナンスカットに', pg_temp.err(public.customer_gacha_attach(T, A)), 'menu');
   update public.reservation_items set menu_code = 'cut-regular' where reservation_id = A;
@@ -68,11 +71,11 @@ begin
 
   log := log || E'── 交換（予約に付いている間）\n';
   insert into app_private.gacha_draws (user_id, draw_date, prize_code) values (U, app_private.today_jst() - 1, 'off500');
-  log := log || pg_temp.chk('確定中に新しい券へ交換', pg_temp.err(public.customer_gacha_keep(T, 'new')), 'held_reserved');
+  log := log || pg_temp.chk('確定中に新しい券へ交換', pg_temp.err(public.customer_gacha_keep_checked(T, 'new', (select id from app_private.gacha_draws where user_id = U and choice is null order by created_at desc limit 1))), 'held_reserved');
   update public.reservations set status = 'checked_in' where id = A;
-  log := log || pg_temp.chk('来店（チェックイン）後に交換', pg_temp.err(public.customer_gacha_keep(T, 'new')), 'held_reserved');
+  log := log || pg_temp.chk('来店（チェックイン）後に交換', pg_temp.err(public.customer_gacha_keep_checked(T, 'new', (select id from app_private.gacha_draws where user_id = U and choice is null order by created_at desc limit 1))), 'held_reserved');
   update public.reservations set status = 'awaiting_payment' where id = A;
-  log := log || pg_temp.chk('会計待ちで交換', pg_temp.err(public.customer_gacha_keep(T, 'new')), 'held_reserved');
+  log := log || pg_temp.chk('会計待ちで交換', pg_temp.err(public.customer_gacha_keep_checked(T, 'new', (select id from app_private.gacha_draws where user_id = U and choice is null order by created_at desc limit 1))), 'held_reserved');
   log := log || pg_temp.chk('会計待ちでも券は予約に付いたまま', (public.customer_gacha_state(T)->'held'->'reserved'->>'id'), A::text);
   log := log || pg_temp.chk('引こうとしても選んでいない当選を返すだけ', (public.customer_gacha_draw(T)->'today'->'prize'->>'code'), 'off500');
   update public.reservations set status = 'confirmed' where id = A;
@@ -175,7 +178,7 @@ begin
   delete from app_private.gacha_draws where user_id = U and draw_date = app_private.today_jst();
   perform pg_temp.give(U, 'off300');
   insert into app_private.gacha_draws (user_id, draw_date, prize_code) values (U, app_private.today_jst() - 1, 'off500');
-  j := public.customer_gacha_keep(T, 'new');
+  j := public.customer_gacha_keep_checked(T, 'new', (select id from app_private.gacha_draws where user_id = U and choice is null order by created_at desc limit 1));
   log := log || pg_temp.chk('選んだ当選が返事に入る（画面が止まらない）', (j->'today'->'prize'->>'code') || '/' || (j->'today'->>'choice'), 'off500/new');
 
   log := log || E'── 景品の表の守り\n';

@@ -58,7 +58,8 @@ begin
     if public.customer_confirm_reservation(session_token,(result->>'hold_id')::uuid,'お連れ様：任意')->>'error'
       is distinct from 'companion_id_required' then raise exception 'A note bypassed the companion ID'; end if;
     result := public.customer_confirm_new_reservation(session_token,(result->>'hold_id')::uuid,null,null);
-    if result->>'error' is distinct from 'reservation_person_overlap' then raise exception 'Same owner overlap was not identified: %',result; end if;
+    -- 1人1件（11/8〜）：同じ人の2件目は重なりを見る前に person_has_reservation で止まる。どちらで止まっても予約は入らない
+    if coalesce(result->>'error','') not in ('reservation_person_overlap','person_has_reservation') then raise exception 'Same owner overlap was not identified: %',result; end if;
     update public.booking_holds set released_at=now() where holder_user_id=member_id and staff_id=stylist_b and starts_at=at_13;
   end loop;
   at_13 := app_private.jst_ts(day,'13:00');
@@ -204,26 +205,19 @@ begin
     raise exception 'Legacy delayed cancel changed the booking or its benefits: %', result;
   end if;
 
+  -- 1人1件（11/8〜）：同じ方の2件目は入らない（前は「はっきり追加なら入る」を見ていた）。予約は1件のまま・押さえも残らない
   result := public.customer_confirm_new_reservation(session_token, extra_hold, person_a, null);
-  extra_id := (result->>'id')::uuid;
   retry := public.customer_confirm_new_reservation(session_token, extra_hold, person_a, null);
-  if extra_id is null or retry is distinct from result or result->>'companion_id' is distinct from person_a::text
-    or public.customer_confirm_new_reservation(session_token, extra_hold, person_b, null)->>'error' is distinct from 'idempotency_conflict'
-    or public.customer_confirm_for(session_token, extra_hold, person_a)->>'error' is distinct from 'booking_update_required'
-    or (select count(*) from public.reservations where companion_id=person_a and status='confirmed')<>2 then
-    raise exception 'Explicit extra booking or exact replay failed: % / %', result, retry;
-  end if;
-  result := public.customer_cancel_reservation_explicit(session_token, extra_id);
-  retry := public.customer_cancel_reservation_explicit(session_token, extra_id);
-  if result->>'status' is distinct from 'cancelled' or retry is distinct from result
-    or (select status from public.reservations where id=conflict_id) is distinct from 'confirmed' then
-    raise exception 'Explicit standalone cancellation or replay failed: % / %', result, retry;
+  if result->>'error' is distinct from 'person_has_reservation' or retry is distinct from result
+    or (select count(*) from public.reservations where companion_id=person_a and status='confirmed')<>1
+    or (select converted_reservation_id from public.booking_holds where id=extra_hold) is not null then
+    raise exception 'One booking per person was not kept: % / %', result, retry;
   end if;
   if has_function_privilege('anon','app_private.confirm_customer_hold(text,uuid,uuid,text,boolean)','execute')
     or has_function_privilege('anon','app_private.cutover_cancel_customer_reservation(text,uuid)','execute') then
     raise exception 'An anonymous role can call an internal cutover function';
   end if;
-  raise notice 'legacy confirm and cancel blocked, explicit addition and cancel replay passed';
+  raise notice 'legacy confirm and cancel blocked, one booking per person kept';
 end;
 $$;
 
