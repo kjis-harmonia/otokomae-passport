@@ -10,6 +10,9 @@ begin
   other:=public.customer_register('ショートカット別会員',true)::jsonb;
   r:=public.customer_set_contact(m->>'session','検証本名','09000000000')::jsonb;
   if r ? 'error' then raise exception 'contact setup failed'; end if;
+  -- アプリの予約はお店の QR 認証が済んだ会員だけ（認証の点検は preflight_customer_store_access）
+  perform public.customer_set_contact(other->>'session','検証別会員','09000000001');
+  insert into app_private.customer_store_verifications(customer_id,verified_by,staff_session_hash) select c.id,'点検','x' from public.customers c where c.user_id in (m->>'user_id',other->>'user_id');
   r:=public.shortcut_pair_device(m->>'session',token,'v1.'||repeat('x',80));
   if not(r ? 'device_id') then raise exception 'pair failed'; end if;
   r:=public.shortcut_pair_device(other->>'session',other_token,'v1.'||repeat('x',80));
