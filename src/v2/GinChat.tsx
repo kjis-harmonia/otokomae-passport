@@ -16,7 +16,7 @@ function GinText({ text }: { text: string }) {
 }
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { ArrowUp, ChevronLeft, ChevronRight, Mic, X } from 'lucide-react'
-import { bookingAssistantApi, hasPendingBookingConfirmation, isBookingRejection, linkCompanion, recoverBookingConfirmation, type CustomerReservation } from '../features/johnny/bookingAssistantApi'
+import { bookingAssistantApi, loadWorkDays, hasPendingBookingConfirmation, isBookingRejection, linkCompanion, recoverBookingConfirmation, type CustomerReservation } from '../features/johnny/bookingAssistantApi'
 import { APP_BOOKING_HOURS_TEXT, appBookingOpen } from './bookingHours'
 import { matchMenu } from '../features/johnny/menuMatcher'
 import { ReservationMutationClient, reservationMenuCodes, type Confirmation, type MutationReply } from '../features/johnny/reservationMutation'
@@ -38,6 +38,7 @@ import { SHOP_PHONE_TEL } from '../data/wallet'
 import { RpcBusinessError, RpcError } from '../utils/staffSession'
 import { longestIn, namesIn } from './ginWords'
 import { planParty } from './partyPlan'
+import { dayBlock, fullDay, lastWorkDay } from './waitDay'
 import { blackMondayFor, blackMondayMenus, gachaNote, gachaOff, priceFor, saveCouponPlan, usableTickets } from '../utils/bookingCoupons'
 import { BLACK_MONDAY_LABEL, blackMondayOffText } from '../utils/blackMonday'
 import { isPermOnlyCoupon } from '../utils/welcomeCoupon'
@@ -591,6 +592,8 @@ export function GinChat({ mode, onClose }: { mode: GinMode; onClose: () => void 
       const list = staffList.filter(s => canDo(s, code))
       return code && /^shave-/.test(code) ? [...list].sort((a, b) => Number(shaveOnly(b)) - Number(shaveOnly(a))) : list
     }
+    /** 予約を受け付けている最後の日（サーバーの決まりと同じ） */
+    const lastDay = () => addDays(todayJst(), opts?.settings?.booking_window_days ?? 60)
     const staffFor = (p: BookPerson) => staffForCode(d.menus[p.key]?.code)
     const d: Draft = { who: everyone.length > 1 ? null : everyone, menus: {}, when: null, at: null, plan: null, recheck: null }
     /** 空きを探す担当：1人の予約で担当を選んだときだけ（2人以上は同じ時間に別々の担当が要るので、今までどおり自動） */
@@ -1041,8 +1044,11 @@ export function GinChat({ mode, onClose }: { mode: GinMode; onClose: () => void 
         if (!open.length) { await say('すみません、しばらく全員そろって入れる日が無いんです。お店にお電話いただけますか？'); d.when = null; continue }
         // 満席の日はカレンダーで押せない → ご本人1人なら、日付を送ればその日のキャンセル待ちに入れる（11/10 Codex 再検査 中）
         const soloMe = d.who.length === 1 && d.who[0].key === 'me'
+        //   例に出すのは本当に満席の日だけ。満席の日が無ければ、キャンセル待ちの案内は出さない（12/27 慶一郎さん）
+        const full = soloMe
+          ? fullDay(open, todayJst(), lastDay(), await loadWorkDays(todayJst(), lastDay()), staffForCode(codes[0]).map(s => s.id), staffOf()) : null
         await say(d.who.length > 1 ? '全員そろって入れる日だけ、押せるようにしています。'
-          : soloMe ? '空いている日だけ、押せるようにしています。\n満席の日のキャンセル待ちは、「11月20日」のように日付を送ってもらえたら入れますよ。'
+          : full ? `空いている日だけ、押せるようにしています。\n${mdw(full)}など満席の日は、日付を送ってもらえたら、キャンセル待ちに入れますよ。`
           : '空いている日だけ、押せるようにしています。')
         const picked = await pickDate(open)
         if (picked && 'text' in picked) {
@@ -1081,6 +1087,12 @@ export function GinChat({ mode, onClose }: { mode: GinMode; onClose: () => void 
       }
       // 時間（人・メニュー・日が変わるたびに探し直す）
       if (!d.at) {
+        // まだ受け付けていない先の日：「時間が無かった」とは言わない（12/27 慶一郎さん）
+        if (d.when.kind === 'day' && d.when.day > lastDay()) {
+          const far = d.when.day, until = lastWorkDay(await loadWorkDays(todayJst(), lastDay())) ?? lastDay()
+          await say(`すみません、${far.slice(0, 4) !== todayJst().slice(0, 4) ? `${far.slice(0, 4)}年` : ''}${mdw(far)}は、まだご予約を受け付けていないんです。\n今は${mdw(until)}までの日でお選びくださいね。`)
+          d.when = null; continue
+        }
         setTyping(true)
         const found = await findTimes().catch(() => null)
         setTyping(false)
@@ -1109,16 +1121,25 @@ export function GinChat({ mode, onClose }: { mode: GinMode; onClose: () => void 
           const solo = d.who.length === 1 && d.who[0].key === 'me' && d.when.kind === 'day' && api.joinWaitlist
           if ((solo || anyFree) && d.when.kind === 'day') {
             const day = d.when.day, menu = d.menus[d.who[0].key]
+            // お休みの日は空きが出ないので、キャンセル待ちを勧めない（12/27）
+            const block = dayBlock(day, lastDay(), await loadWorkDays(day, day), staffForCode(menu.code).map(s => s.id), staffOf())
+            if (block === 'closed') { await say(`すみません、${mdw(day)}はご予約を受け付けていない日なんです。ほかの日をお選びくださいね。`); d.when = null; continue }
+            const wait = solo && block !== 'staff_off'
             const WAIT = 'キャンセル待ちに入る'
             const who = staffOf() ? `${staffName(staffOf())}は` : ''
-            const a = await ask(`すみません、${mdw(day)}は${who}入れる時間が無かったんです。${anyFree ? '\nもう1人の担当なら、空いていますよ。' : ''}${solo ? '\nキャンセルが出たらお知らせもできますよ。' : ''}`,
-              [...(anyFree ? [{ label: ANY, strong: true }] : []), ...(solo ? [{ label: WAIT, strong: !anyFree }] : []), { label: 'ほかの日にする' }])
+            const a = await ask(`すみません、${mdw(day)}は${block === 'staff_off' ? `${staffName(staffOf())}がお休みなんです。` : `${who}入れる時間が無かったんです。`}${anyFree ? '\nもう1人の担当なら、空いていますよ。' : ''}${wait ? '\nキャンセルが出たらお知らせもできますよ。' : ''}`,
+              [...(anyFree ? [{ label: ANY, strong: true }] : []), ...(wait ? [{ label: WAIT, strong: !anyFree }] : []), { label: 'ほかの日にする' }])
             if (fromChip.current && a === ANY) { d.staff = null; continue }
-            if (solo && fromChip.current && a === WAIT) {
+            if (wait && fromChip.current && a === WAIT) {
               setTyping(true)
-              const r = await api.joinWaitlist(day, '00:00', '23:59', menu.code, staffOf()).catch(() => null)
+              const r = await api.joinWaitlist(day, '00:00', '23:59', menu.code, staffOf()).catch((e: unknown) => (e instanceof RpcBusinessError ? e.code : 'network'))
               setTyping(false)
-              if (!r) { await say('すみません、キャンセル待ちに入れられませんでした。通信を確かめて、もう一度お試しくださいね。'); d.when = null; continue }
+              if (typeof r === 'string') {
+                await say(r === 'waitlist_full' ? 'すみません、キャンセル待ちは、お一人さま3件までなんです。'
+                  : r === 'network' ? 'すみません、キャンセル待ちに入れられませんでした。通信を確かめて、もう一度お試しくださいね。'
+                    : 'すみません、この日はキャンセル待ちを受け付けられませんでした。ほかの日をお選びくださいね。')
+                d.when = null; continue
+              }
               await say(`${mdw(day)}のキャンセル待ちに入れました。キャンセルが出たら、お知らせしますね。${r.has_push ? '' : '\nお知らせを受け取るには、☰ の「銀二郎のお知らせを受け取る」をオンにしてくださいね。'}`)
               return endChange()
             }
@@ -1136,7 +1157,7 @@ export function GinChat({ mode, onClose }: { mode: GinMode; onClose: () => void 
             d.when = null; continue
           }
           await say(d.when.kind === 'day' ? `すみません、${mdw(d.when.day)}は${d.who.length > 1 ? '全員そろって' : ''}入れる時間が無かったんです。` : d.who.length === 1 && d.who[0].key === 'me'
-            ? 'すみません、近いところに空きが無かったんです。\nご希望の日を「11月20日」のように送ってもらえたら、その日のキャンセル待ちにも入れますよ。'
+            ? 'すみません、近いところに空きが無かったんです。\nご希望の日を送ってもらえたら、その日のキャンセル待ちにも入れますよ。'
             : 'すみません、近いところに空きが無かったんです。ほかの日を選んでくださいね。')
           d.when = null; continue
         }

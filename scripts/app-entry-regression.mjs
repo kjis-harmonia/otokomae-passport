@@ -70,6 +70,15 @@ function makeRpcFixture(scenario) {
     if (name === 'customer_list_reservations' && fixtureState.resv !== 'off') {
       return fixtureState.resv === 'down' ? outage : fixtureState.resv === 'none' ? ok([]) : ok([resv(fixtureState.resv)])
     }
+    // キャンセル待ちの案内：11/13 は満席、11/15 は店の休み、ほかは空き。受付は60日先（2027-01-11）まで
+    if (scenario === 'waitDay') {
+      const days = (from, to) => { const out = []; for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) out.push(new Date(t).toISOString().slice(0, 10)); return out }
+      if (name === 'customer_booking_options') return ok({ settings: { slot_minutes: 15, booking_window_days: 60, min_lead_minutes: 30, hold_minutes: 2 }, menus, staff: [{ id: 's-a', name: '試験担当' }] })
+      if (name === 'booking_work_days') return ok(days(body.p_from, body.p_to).map(date => ({ date, staff: date === '2026-11-15' || date > '2026-12-31' ? [] : ['s-a'] })))
+      if (name === 'customer_open_days') return ok(days(body.p_from, body.p_to).filter(d => d <= '2026-12-31' && !['2026-11-13', '2026-11-15'].includes(d)))
+      if (name === 'customer_available_slots') return ok([])
+      if (name === 'customer_join_waitlist') return ok({ entry: { id: 'w-1' }, has_push: true })
+    }
     if (name === 'customer_booking_options') {
       // menuRecovers：銀ちゃんを開いた最初の1回だけ 503（アプリの起動時の分は数えない）。
       // menuDown：銀ちゃんを開いてからずっと 503 → 「読み込み直す」を押したら直る
@@ -362,6 +371,32 @@ const cases = {
       assert.equal(await sheet.locator('.mp-row').count(), 4)
       assert.equal(await sheet.getByText('見つかりませんでした', { exact: false }).count(), 0)
     } finally { await f.close() }
+  },
+  // 12/27 慶一郎さん：例文どおり送ると来年の日付になり「通信を確かめて」と断っていた。例は本当に満席の日・先の日と休みの日は待ちを勧めない
+  async waitlistDays(browser, origin) {
+    const f = await prepare(browser, origin, 'waitDay', { signedIn: true, path: '/' })
+    const button = name => f.page.getByRole('button', { name, exact: true })
+    const send = async text => { await f.page.getByPlaceholder('メッセージを入力').fill(text); await f.page.keyboard.press('Enter') }
+    try {
+      const sheet = await openMenuList(f.page)
+      await sheet.getByRole('button', { name: /試験カット/ }).click()
+      await button('日付を選ぶ').click()
+      await chat(f.page).getByText(/11月13日（金）など満席の日は/).waitFor()
+      if (process.env.ENTRY_SHOTS) await f.page.screenshot({ path: process.env.ENTRY_SHOTS + '/wait-hint.png' })
+      await send('11月10日') // 過ぎた日 → 来年
+      await chat(f.page).getByText(/2027年11月10日（水）は、まだご予約を受け付けていないんです/).waitFor()
+      await chat(f.page).getByText(/今は12月31日（木）までの日/).waitFor()
+      await button('日付を選ぶ').waitFor()
+      if (process.env.ENTRY_SHOTS) await f.page.screenshot({ path: process.env.ENTRY_SHOTS + '/wait-far.png' })
+      await send('11月15日')
+      await chat(f.page).getByText(/11月15日（日）はご予約を受け付けていない日なんです/).waitFor()
+      assert.equal(await button('キャンセル待ちに入る').count(), 0)
+      await button('日付を選ぶ').waitFor()
+      await send('11月13日')
+      await button('キャンセル待ちに入る').click()
+      await chat(f.page).getByText(/11月13日（金）のキャンセル待ちに入れました/).waitFor()
+      assert.equal(f.calls.filter(n => n === 'customer_join_waitlist').length, 1)
+    } catch (e) { throw new Error(e.message + '\n会話: ' + (await chat(f.page).innerText().catch(() => '')).slice(-500)) } finally { await f.close() }
   },
   async menuDown(browser, origin) {
     const f = await prepare(browser, origin, 'menuDown', { signedIn: true, path: '/' })
