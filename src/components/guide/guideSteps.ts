@@ -72,6 +72,12 @@ const SCAN: GuideStep[] = [
 ]
 const CHECKED_IN: GuideStep = { target: g('checkin-done'), next: true, text: '「来店チェックイン完了」が出ていれば記録済みです', sub: 'QRを読んだ時点で、今日の来店が自動で記録されます。' }
 
+/** 本人確認がまだのお客様だけ出る（選ぶまでお会計は出ない・12/28） */
+const APPROVE: GuideStep = {
+  target: g('store-approval'), until: `${g('store-approved')}, ${g('co-staff')}`, optional: true,
+  text: 'ご本人なら「本人です（ログインをつなぐ）」を押す', sub: 'お客様のアプリにログインがつながります。出ないときは確認済みのお客様です。',
+}
+
 /** 会員QRのお会計。支払い方法の手順だけ「現金（PayPay など）」と「銀Pay」で変える */
 function memberCheckout(pay: 'cash' | 'ginpay'): GuideTask {
   const method = `${g('co-method')} [data-method="${pay}"]`
@@ -92,6 +98,7 @@ function memberCheckout(pay: 'cash' | 'ginpay'): GuideTask {
     sub: pay === 'cash' ? '会員QRを読んで、現金・PayPay・カードで会計' : '会員QRを読んで、銀Pay の残高で会計',
     steps: [
       ...SCAN,
+      APPROVE,
       { target: g('go-checkout'), text: '「お会計に進む」を押す', skipIf: g('checkout'), optional: true },
       { target: g('co-staff'), text: '施術した担当を押す', skipIf: `${g('co-staff')} [aria-pressed="true"]` },
       { target: g('co-menu'), text: 'メニューを選ぶ', sub: '予約から来たお会計は、最初から入っています。', optional: true },
@@ -124,8 +131,8 @@ export const GUIDE_TASKS: GuideTask[] = [
       ...SCAN,
       {
         target: g('store-approve'), until: g('store-approved'),
-        text: 'ご本人か確かめてから「本人を確認してAI予約を有効にする」',
-        sub: '「AI予約の初回本人確認」の欄です。出ないときは確認済みのお客様です。',
+        text: 'ご本人か確かめてから「本人です（ログインをつなぐ）」',
+        sub: '出ないときは確認済みのお客様です。',
         optional: true,
       },
       { target: g('store-approved'), next: true, optional: true, text: '確認できました', sub: 'お客様のアプリで AI予約が使えるようになります。' },

@@ -219,7 +219,7 @@ function PreviousTicketsDialog({ startWithCode = false, onLater, onClose, onBoun
             ) : (
               <>
                 <p style={{ fontSize: 12.5, color: 'rgba(242,230,200,0.7)', lineHeight: 1.75, marginBottom: 14 }}>
-                  店頭でスタッフに男前パスポートを見せ、引き継ぎコード（6桁）を受け取って入力してください。
+                  店頭で会員QRをスタッフにお見せください。QRでつながらないときは、引き継ぎコード（6桁）をお渡しします。
                 </p>
                 <input
                   inputMode="numeric"

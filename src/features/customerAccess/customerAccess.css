@@ -39,3 +39,13 @@
 .access-welcome .access-returning .access-text{color:#28231e;padding:0;min-height:44px}
 .access-welcome header{padding-bottom:0}.access-welcome header p{margin-bottom:0}
 .access-welcome .access-returning .access-note{margin:12px 0 0;font-size:12px}
+
+.store-staff-approval button.store-approve-skip{background:transparent;color:#5f6460;border:0;margin-top:6px;font-weight:500}
+.store-staff-approval--again h2{margin-bottom:4px}
+
+/* すでに会員の方：お店で引き継ぐQR（12/28） */
+.access-welcome .access-handover{margin-top:12px;padding:20px;border:1px solid rgba(70,55,34,.18);border-radius:14px;background:#fff;text-align:center}
+.access-welcome .access-handover svg{display:block;margin:0 auto 14px}
+.access-welcome .access-handover p{margin:0 0 6px}
+.access-welcome .access-returning .access-secondary{width:100%;margin-top:8px;border-color:rgba(70,55,34,.35);color:#28231e}
+.customer-access .access-hint a{color:inherit;text-decoration:underline;text-underline-offset:3px}

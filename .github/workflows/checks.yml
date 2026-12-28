@@ -35,5 +35,7 @@ jobs:
           npx playwright install --with-deps chromium
       - name: お客様の操作の通し試験
         run: node scripts/app-entry-regression.mjs
+      - name: ログインの通し試験（お客様・店舗端末）
+        run: node scripts/login-regression.mjs
       - name: ガチャの画面の通し試験
         run: node scripts/gacha-browser-regression.mjs

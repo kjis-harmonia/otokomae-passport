@@ -464,6 +464,23 @@ export function GinChat({ mode, onClose }: { mode: GinMode; onClose: () => void 
 
   const checkBookingAccess = async (session: string | null) => {
     let retried = false
+    /** 本人確認がまだ・ログインがまだの方：行き止まりにせず、予約のしかたと会員QRを出す */
+    const guideToShop = async (lead: string) => {
+      // 初めての方は、ここで行き止まりにならないよう HOT PEPPER・お電話へ（11/10 夜の点検：【会員QRを表示】【ホームへ】だけで、初回の予約のしかたが分からなかった）
+      const HPB = 'HOT PEPPER で予約', TEL = '電話で予約', QR = '会員QRを表示'
+      const answer = await ask(`${lead}\nそれまでのご予約は、HOT PEPPER Beauty かお電話でお願いします。`, [
+        { label: HPB, strong: true }, { label: TEL }, { label: QR }, { label: 'ホームへ' },
+      ])
+      onClose()
+      // 文字・声でも選べるように。断り（「電話はいいです」「電話じゃなくて」）では何もしない。「はい」だけでは選ばない（11/11 点検）
+      const refuse = /いい(です|よ|わ)?$|いら|じゃな|ではな|やめ/.test(answer)
+      const pick = fromChip.current ? answer : refuse ? '' : /電話/.test(answer) ? TEL : /ホットペッパー|hot\s*pepper/i.test(answer) ? HPB : /QR|ＱＲ/i.test(answer) ? QR : ''
+      // 押したときは別の画面で（ほかの HOT PEPPER のリンクと同じ）。声・文字のときは、ブラウザに止められないよう同じ画面で開く
+      if (pick === HPB) { if (fromChip.current) window.open(HOTPEPPER_MENU_URL, '_blank', 'noopener'); else window.location.href = HOTPEPPER_MENU_URL }
+      else if (pick === TEL) window.location.href = SHOP_PHONE_TEL
+      else if (pick === QR) window.dispatchEvent(new Event('ginjiro:show-qr'))
+      return 'closed' as const
+    }
     for (;;) {
       if (session && getCustomerSession() === session) {
         setTyping(true)
@@ -472,20 +489,7 @@ export function GinChat({ mode, onClose }: { mode: GinMode; onClose: () => void 
         if (getCustomerSession() === session) {
           if (status?.verified === true) return retried ? 'retried' : 'ready'
           if (status?.verified === false) {
-            // 初めての方は、ここで行き止まりにならないよう HOT PEPPER・お電話へ（11/10 夜の点検：【会員QRを表示】【ホームへ】だけで、初回の予約のしかたが分からなかった）
-            const HPB = 'HOT PEPPER で予約', TEL = '電話で予約', QR = '会員QRを表示'
-            const answer = await ask('AI予約は、お店で会員QRを読ませていただいてから使えるようになります。\nそれまでのご予約は、HOT PEPPER Beauty かお電話でお願いします。', [
-              { label: HPB, strong: true }, { label: TEL }, { label: QR }, { label: 'ホームへ' },
-            ])
-            onClose()
-            // 文字・声でも選べるように。断り（「電話はいいです」「電話じゃなくて」）では何もしない。「はい」だけでは選ばない（11/11 点検）
-            const refuse = /いい(です|よ|わ)?$|いら|じゃな|ではな|やめ/.test(answer)
-            const pick = fromChip.current ? answer : refuse ? '' : /電話/.test(answer) ? TEL : /ホットペッパー|hot\s*pepper/i.test(answer) ? HPB : /QR|ＱＲ/i.test(answer) ? QR : ''
-            // 押したときは別の画面で（ほかの HOT PEPPER のリンクと同じ）。声・文字のときは、ブラウザに止められないよう同じ画面で開く
-            if (pick === HPB) { if (fromChip.current) window.open(HOTPEPPER_MENU_URL, '_blank', 'noopener'); else window.location.href = HOTPEPPER_MENU_URL }
-            else if (pick === TEL) window.location.href = SHOP_PHONE_TEL
-            else if (pick === QR) window.dispatchEvent(new Event('ginjiro:show-qr'))
-            return 'closed'
+            return guideToShop('AI予約は、お店で会員QRを読ませていただいてから使えるようになります。')
           }
           for (;;) {
             const answer = await ask('店頭での本人確認を確かめられませんでした。通信が戻ったら、もう一度確認してください。', [
@@ -498,6 +502,8 @@ export function GinChat({ mode, onClose }: { mode: GinMode; onClose: () => void 
           continue
         }
       }
+      // ログインが無い端末：「開き直して」と言っても直らない（12/28）
+      if (!getCustomerSession()) return guideToShop('この端末は、まだ会員のログインができていません。ご来店のときに会員QRをスタッフにお見せいただくと、使えるようになります。')
       await say('ログイン状態が変わりました。会員情報を確認してから、予約を開き直してください。')
       await endChange()
       return 'closed'

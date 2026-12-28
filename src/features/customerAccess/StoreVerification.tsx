@@ -13,18 +13,20 @@ export function StoreRequestNotice({mode,error,onRefresh}:{mode:StoreAccessMode;
   </section>
 }
 
-export function StaffStoreApproval({requestId,userId,memberName,staffName}:{requestId:string;userId:string;memberName:string;staffName:string}){
+/** 本人確認。押し忘れると、お客様はログインできないまま帰ってしまう（12/28 伊達様）ので、「本人です」か「今回はしない」を選ぶまでお会計を出さない */
+export function StaffStoreApproval({requestId,userId,memberName,staffName,onResolved}:{requestId:string;userId:string;memberName:string;staffName:string;onResolved:()=>void}){
   const [busy,setBusy]=useState(false),[done,setDone]=useState(false),[error,setError]=useState('')
   if(!CUSTOMER_ACCESS_ENABLED)return null
-  return <section className="store-staff-approval" data-guide="store-approval" aria-label="AI予約の初回本人確認">
-    <h2>AI予約の初回本人確認</h2>
-    {done?<p role="status" data-guide="store-approved">確認しました。お客さまの端末でFace IDなどを設定できます。</p>:<>
-      <p>{memberName}様ご本人の来店を確認してから押してください。</p>
+  return <section className="store-staff-approval" data-guide="store-approval" aria-label="お客様の本人確認">
+    <h2>{done?'本人確認':`${memberName}様ご本人ですか？`}</h2>
+    {done?<p role="status" data-guide="store-approved">確認しました。お客様の画面が切り替わったら、Face IDなどを設定してもらってください。</p>:<>
+      <p>お客様のアプリにログインをつなぎ、AI予約を使えるようにします。</p>
       <button type="button" data-guide="store-approve" disabled={busy||!staffName.trim()} onClick={()=>{
         if(busy)return
         setBusy(true);setError('')
-        void approveStoreAccess(requestId,userId,staffName).then(()=>setDone(true)).catch(()=>setError('確認できませんでした。お客さまのQRを更新して読み取り直してください。')).finally(()=>setBusy(false))
-      }}>{busy?'確認しています…':'本人を確認してAI予約を有効にする'}</button>
+        void approveStoreAccess(requestId,userId,staffName).then(()=>{setDone(true);onResolved()}).catch(()=>setError('確認できませんでした。お客さまのQRを更新して読み取り直してください。')).finally(()=>setBusy(false))
+      }}>{busy?'確認しています…':'本人です（ログインをつなぐ）'}</button>
+      <button type="button" className="store-approve-skip" data-guide="store-approve-skip" disabled={busy} onClick={onResolved}>今回はしない</button>
     </>}
     {error&&<p role="alert">{error}</p>}
   </section>

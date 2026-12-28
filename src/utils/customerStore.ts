@@ -52,15 +52,9 @@ export interface CustomerRow {
 
 // ── 店舗端末 ──────────────────────────────────────────────────────────────────
 
-/** 名前で曖昧検索（スタッフ端末用） */
+/** 名前で曖昧検索（スタッフ端末用）。通信の失敗は例外（「見つかりません」と分ける） */
 export async function searchCustomersByName(name: string): Promise<CustomerRow[]> {
-  try {
-    return (await callStaffRpc<CustomerRow[] | null>('staff_search_customers', {
-      p_query: name,
-    })) ?? []
-  } catch {
-    return []
-  }
+  return (await callStaffRpc<CustomerRow[] | null>('staff_search_customers', { p_query: name })) ?? []
 }
 
 /** 会員復旧（staff_recover_member RPC・1トランザクション） */
