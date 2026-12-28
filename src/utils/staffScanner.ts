@@ -98,6 +98,14 @@ export interface PassportQRData {
   /** JOHNNY の予約で選んだ券（予約の日の会員 QR） */
   ticketIds?: string[]
   storeRequestId?: string
+  /** 本人確認がまだなのに、確認用の番号が付いていない（読み直してもらう） */
+  needsRescan?: boolean
+}
+
+/** 引き継ぎ用QR：アプリを入れ直した・機種変更した方の「はじめの画面」に出る。会員番号は入れない */
+export interface HandoverQRData {
+  type: 'ginjiro-handover'
+  storeRequestId: string
 }
 
 export interface TicketUseQRData {
@@ -132,7 +140,7 @@ export interface PremiumCouponQRData {
   expiresAt?: string
 }
 
-export type AnyQRData = PassportQRData | TicketUseQRData | MaintenanceCouponQRData | PremiumCouponQRData
+export type AnyQRData = HandoverQRData | PassportQRData | TicketUseQRData | MaintenanceCouponQRData | PremiumCouponQRData
 
 export function isQrPayloadExpired(expiresAt?: string): boolean {
   if (!expiresAt) return false
@@ -141,9 +149,11 @@ export function isQrPayloadExpired(expiresAt?: string): boolean {
   return new Date() > expiry
 }
 
+const STORE_REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function parseQR(text: string): AnyQRData | null {
   try {
     const d = JSON.parse(text)
+    if (d.type === 'ginjiro-handover') return typeof d.a === 'string' && STORE_REQUEST_ID.test(d.a) ? { type: d.type, storeRequestId: d.a } : null
     if (d.type === 'ginjiro-ticket-use' && d.userId && d.selectedTicketId) return d as TicketUseQRData
     if (d.type === 'ginjiro-maintenance-coupon' && (d.token || d.userId)) return d as MaintenanceCouponQRData
     if (d.type === 'ginjiro-premium-coupon' && d.userId && d.couponId) {
@@ -171,7 +181,8 @@ export function parseQR(text: string): AnyQRData | null {
         userId: d.userId,
         name: d.name || '名前未設定',
         reservation: normalizeCurrentReservation(d.reservation),
-        storeRequestId: typeof d.a==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(d.a)?d.a:undefined,
+        storeRequestId: typeof d.a === 'string' && STORE_REQUEST_ID.test(d.a) ? d.a : undefined,
+        needsRescan: d.n === 1 && !d.a,
         ticketIds: Array.isArray(d.t) ? (d.t as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 30) : undefined,
       }
     }

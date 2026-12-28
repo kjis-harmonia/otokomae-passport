@@ -21,7 +21,8 @@ export function useStoreAccess(){
   const mode:StoreAccessMode=!CUSTOMER_ACCESS_ENABLED?'verified':!session?'unauthenticated':result?.session!==session?'checking':result.failed?'error':result.verified?'verified':'unverified'
   return {mode,refresh:()=>setTick(n=>n+1)}
 }
-export function useStoreRequest(enabled:boolean){
+/** enabled：確認用QRを用意する。link：会員のいない端末から元の会員へつなぐ（引き継ぎ用QR。返ってくる会員番号は端末の仮の番号と違ってよい） */
+export function useStoreRequest(enabled:boolean,link=false){
   const session=useCustomerAccessSession(),userId=getUserId()
   const [snapshot,setSnapshot]=useState<StoreRequestSnapshot|null>(null),[tick,setTick]=useState(0)
   useEffect(()=>{
@@ -34,14 +35,15 @@ export function useStoreRequest(enabled:boolean){
     let pending:StoreRequest|null=null
     async function poll(){
       if(!alive||checking||!pending||!currentMember())return
-      if(Date.now()>=expires){show(pending,'確認用QRの期限が切れました。更新して読み取ってもらってください。');return}
+      // 期限（5分）が切れたら、画面を見ている間は自動で新しいQRにする（切れたQRを店頭で見せて止まらないように・12/28）
+      if(Date.now()>=expires){if(!document.hidden){alive=false;setSnapshot(null);setTick(n=>n+1)}return}
       checking=true
       try{
         const member=await callRpc<{pending?:boolean;user_id:string;name:string;session:string}>('customer_store_access_claim',{p_request_id:pending.id,p_proof:pending.proof})
         if(!alive)return
         if(!currentMember()){alive=false;return}
         if(member.pending){show(pending,'');return}
-        if(member.user_id!==pending.user_id)throw Error('wrong_member')
+        if(!link&&member.user_id!==pending.user_id)throw Error('wrong_member')
         if(getCustomerSession()!==expectedSession){alive=false;return}
         adoptMember(member);alive=false
         window.dispatchEvent(new Event('ginjiro:store-verified'))
@@ -57,9 +59,13 @@ export function useStoreRequest(enabled:boolean){
     const visible=()=>{if(!document.hidden)void poll()}
     document.addEventListener('visibilitychange',visible)
     return()=>{alive=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',visible);setSnapshot(previous=>previous&&sameStoreRequestOwner(previous,owner)?null:previous)}
-  },[enabled,userId,session,tick])
+  },[enabled,link,userId,session,tick])
   const current=currentStoreRequest(snapshot,{session,userId,revision:tick},CUSTOMER_ACCESS_ENABLED&&enabled)
   return {...current,refresh:()=>{setSnapshot(null);setTick(n=>n+1)}}
+}
+/** 引き継ぎ：新しい端末を、元の会員のまま（会員番号・予約・チケットを動かさず）つなぐ */
+export function linkStoreRequest(requestId:string,userId:string,staffName:string){
+  return callStaffRpc<{ok:boolean}>('staff_link_store_request',{p_request_id:requestId,p_user_id:userId,p_staff_name:staffName})
 }
 export function approveStoreAccess(requestId:string,userId:string,staffName:string){
   return callStaffRpc<{ok:boolean}>('staff_approve_store_access',{p_request_id:requestId,p_user_id:userId,p_staff_name:staffName})

@@ -1,5 +1,7 @@
 import { pendingIssuance, prepareIssuance, resolveIssuance, withIssuanceLock, type PendingIssuance } from '../utils/ticketIssuance'
 import {StaffStoreApproval} from '../features/customerAccess/StoreVerification'
+import {linkStoreRequest} from '../features/customerAccess/storeAccess'
+import type {HandoverQRData} from '../utils/staffScanner'
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode'
 import { playCue } from '../audio/cue'
@@ -295,6 +297,9 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
   const [premiumCouponData, setPremiumCouponData] = useState<PremiumCouponQRData | null>(null)
   const [premiumCouponExpired, setPremiumCouponExpired] = useState(false)
 
+  /** 本人確認を済ませた（または「今回はしない」を選んだ）確認用の番号。選ぶまでお会計を出さない（12/28） */
+  const [resolvedStoreRequest, setResolvedStoreRequest] = useState<string | null>(null)
+
   // Checkin
   const [checkInStatus, setCheckInStatus] = useState<'idle' | 'loading' | 'done'>('idle')
   // 今日のご予約が2名以上・お連れ様のご予約があるとき：来た方だけ受付（11/8）
@@ -317,10 +322,13 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
   const [recoveryQuery, setRecoveryQuery]             = useState('')
   const [recoveryResults, setRecoveryResults]         = useState<CustomerRow[]>([])
   const [recoverySearching, setRecoverySearching]     = useState(false)
+  const [recoverySearchError, setRecoverySearchError] = useState(false)
   const [selectedCustomer, setSelectedCustomer]       = useState<CustomerRow | null>(null)
   const [customerLastVisit, setCustomerLastVisit]     = useState<string | null | undefined>(undefined)
   const [customerTicketCount, setCustomerTicketCount] = useState<number | null>(null)
   const [recoveryNewUserId, setRecoveryNewUserId]     = useState<string | null>(null)
+  /** 引き継ぎ用QR：会員番号を変えずにつなぐ */
+  const [recoveryRequestId, setRecoveryRequestId]     = useState<string | null>(null)
   const [recoveryReason, setRecoveryReason]           = useState('機種変更')
   const [recoveryLoading, setRecoveryLoading]         = useState(false)
   const [recoveryError, setRecoveryError]             = useState<string | null>(null)
@@ -393,6 +401,10 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
     if (!data) { setParseError(`認識できないQRコードです\n→ ${text.slice(0, 80)}`); return }
     setParseError(null)
 
+    if (data.type === 'ginjiro-handover') {
+      setParseError('引き継ぎ用のQRです。メニューに戻って「会員復旧」を開き、お名前で会員を探してから読み取ってください。')
+      return
+    }
     if (data.type === 'ginjiro-ticket-use') {
       const tuData = data as TicketUseQRData
       setTicketUseData(tuData); setTicketBlockMsg(null)
@@ -653,8 +665,11 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
   const handleRecoverySearch = useCallback(async () => {
     if (!recoveryQuery.trim()) return
     setRecoverySearching(true)
-    setRecoveryResults(await searchCustomersByName(recoveryQuery.trim()))
-    setRecoverySearching(false)
+    setRecoverySearchError(false)
+    // 通信の失敗を「見つかりません」と言わない（登録し直しを案内して会員が二重になるため・12/28）
+    try { setRecoveryResults(await searchCustomersByName(recoveryQuery.trim())) }
+    catch { setRecoveryResults([]); setRecoverySearchError(true) }
+    finally { setRecoverySearching(false) }
   }, [recoveryQuery])
 
   const handleSelectCustomer = useCallback(async (customer: CustomerRow) => {
@@ -684,8 +699,25 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
       setRecoveryScanError('クーポンQRです。パスポートQRを読み取ってください。')
       return
     }
-    const newUserId = (parsed as PassportQRData).userId
+    if (parsed.type === 'ginjiro-handover') {
+      setRecoveryRequestId((parsed as HandoverQRData).storeRequestId)
+      setRecoveryNewUserId(null)
+      setRecoveryScanError(null)
+      setRecoveryStep('confirm')
+      return
+    }
+    const passport = parsed as PassportQRData
+    const newUserId = passport.userId
+    setRecoveryRequestId(null)
     if (newUserId === selectedCustomer?.user_id) {
+      // 会員証は出ているのにログインが無い端末：そのままつなぐ
+      if (passport.storeRequestId) {
+        setRecoveryRequestId(passport.storeRequestId)
+        setRecoveryNewUserId(null)
+        setRecoveryScanError(null)
+        setRecoveryStep('confirm')
+        return
+      }
       setRecoveryScanError('同じ端末のQRです。新しい端末のQRを読み取ってください。')
       return
     }
@@ -695,9 +727,23 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
   }, [selectedCustomer])
 
   const handleRecoveryExecute = useCallback(async () => {
-    if (!selectedCustomer || !recoveryNewUserId || !staffId.trim()) return
+    if (!selectedCustomer || (!recoveryNewUserId && !recoveryRequestId) || !staffId.trim()) return
     setRecoveryLoading(true)
     setRecoveryError(null)
+    if (recoveryRequestId) {
+      try {
+        await linkStoreRequest(recoveryRequestId, selectedCustomer.user_id, staffId)
+        playSuccessSound()
+        setRecoveryStep('done')
+      } catch (err) {
+        const code = err instanceof RpcError ? err.code : ''
+        setRecoveryError(code === 'store_request_invalid' ? 'QRの期限が切れました。お客様の画面のQRを、もう一度読み取ってください。'
+          : code === 'device_has_member' ? 'この端末には別の会員が登録されています。お客様の「会員QR」を読み取ってください。'
+            : rpcErrorMessage(err, 'つなげませんでした。通信を確かめて、もう一度押してください。'))
+      } finally { setRecoveryLoading(false) }
+      return
+    }
+    if (!recoveryNewUserId) return
     const result = await recoverMember(selectedCustomer.user_id, recoveryNewUserId, staffId, recoveryReason)
     setRecoveryLoading(false)
     if ('error' in result) {
@@ -706,7 +752,7 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
     }
     playSuccessSound()
     setRecoveryStep('done')
-  }, [selectedCustomer, recoveryNewUserId, staffId, recoveryReason])
+  }, [selectedCustomer, recoveryNewUserId, recoveryRequestId, staffId, recoveryReason])
 
   const handleRecoveryReset = useCallback(() => {
     setRecoveryStep('search')
@@ -717,6 +763,8 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
     setCustomerLastVisit(undefined)
     setCustomerTicketCount(null)
     setRecoveryNewUserId(null)
+    setRecoveryRequestId(null)
+    setRecoverySearchError(false)
     setRecoveryReason('機種変更')
     setRecoveryLoading(false)
     setRecoveryError(null)
@@ -975,11 +1023,16 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
               </p>
             )}
 
-            {scannedData.storeRequestId&&<StaffStoreApproval key={scannedData.storeRequestId} requestId={scannedData.storeRequestId} userId={scannedData.userId} memberName={scannedData.name} staffName={staffId}/>}
+            {scannedData.storeRequestId&&<StaffStoreApproval key={scannedData.storeRequestId} requestId={scannedData.storeRequestId} userId={scannedData.userId} memberName={scannedData.name} staffName={staffId} onResolved={()=>setResolvedStoreRequest(scannedData.storeRequestId??null)}/>}
+            {scannedData.needsRescan && <section className="store-staff-approval store-staff-approval--again" role="status" aria-label="お客様の本人確認">
+              <h2>お客様のログインがまだです</h2>
+              <p>会員QRを開き直してもらい、もう一度読み取ってください。本人確認ができます。</p>
+              <button type="button" onClick={handleReset}>もう一度読み取る</button>
+            </section>}
             {useError && <p role="alert" style={{ color: '#b23a3a', marginBottom: 14 }}>{useError}</p>}
 
-            {/* ── お会計（画面の主役） ── */}
-            <section aria-label="お会計" style={{ ...GROUP, padding: '20px 20px 22px', marginBottom: 20 }}>
+            {/* ── お会計（画面の主役）。本人確認がまだのお客様は、先に上で選ぶ ── */}
+            {(!scannedData.storeRequestId || resolvedStoreRequest === scannedData.storeRequestId) && <section aria-label="お会計" style={{ ...GROUP, padding: '20px 20px 22px', marginBottom: 20 }}>
               {checkInStatus === 'done' && checkInDate ? (
                 /* メニューはお会計の中で選ぶ。券は会計確定と同時に使用済みにする */
                 <MemberCheckout
@@ -1003,7 +1056,7 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
                   {checkInStatus === 'loading' ? '記録しています…' : '来店を記録してお会計へ'}
                 </button>
               )}
-            </section>
+            </section>}
 
             {/* ── ここから下は畳んでおく（押すと開く）：保有チケット・チケット発行・引き継ぎコード ── */}
             <div style={{ ...GROUP, overflow: 'hidden', marginBottom: 14 }}>
@@ -1263,7 +1316,7 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
             </div>
 
             {/* ── アプリ紐付けコード（既存会員の移行・端末のセッション再発行）。ほぼ使わないので畳む ── */}
-            {!scannedData.storeRequestId && (
+            {(
               <div style={{ borderTop: `1px solid ${HAIR}` }}>
                 <DisclosureRow label="引き継ぎコード" open={openSection === 'bind'} onClick={() => setOpenSection(s => s === 'bind' ? null : 'bind')} />
                 {openSection === 'bind' && (
@@ -1565,7 +1618,8 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
                     ))}
                   </div>
                 )}
-                {recoveryResults.length === 0 && recoveryQuery && !recoverySearching && (
+                {recoverySearchError && !recoverySearching && <p role="alert" style={{ fontSize: 13, color: '#b23a3a', textAlign: 'center', padding: '20px 0', lineHeight: 1.7 }}>会員を探せませんでした。通信を確かめて、もう一度「検索」を押してください。</p>}
+                {recoveryResults.length === 0 && recoveryQuery && !recoverySearching && !recoverySearchError && (
                   <p style={{ fontSize: 12, color: '#1c1f1d', textAlign: 'center', padding: '20px 0', lineHeight: 1.7 }}>
                     該当する会員が見つかりません<br />
                     <span style={{ fontSize: 10 }}>初回来店時にスタッフ端末でQRスキャンすると登録されます</span>
@@ -1635,7 +1689,7 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
 
                 <div style={{ marginBottom: 14, padding: '12px 16px', borderRadius: 12, background: 'rgba(151,115,43,0.06)', border: '1px solid rgba(151,115,43,0.18)' }}>
                   <p style={{ fontSize: 11, color: '#1c1f1d', lineHeight: 1.7 }}>
-                    新しい端末でパスポートアプリを開き、<br />マイページのQRコードを読み取ってください。
+                    お客様のアプリで「すでに会員の方」の<br />【お店で引き継ぐ】を押して、出たQRを読み取ってください。
                   </p>
                 </div>
 
@@ -1671,7 +1725,7 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
                     onClick={() => {
                       const uid = recoveryManualInput.trim()
                       if (uid) {
-                        handleRecoveryQrScan(JSON.stringify({ type: 'ginjiro-member', userId: uid, name: '' }))
+                        handleRecoveryQrScan(uid.startsWith('{') ? uid : JSON.stringify({ type: 'ginjiro-member', userId: uid, name: '' }))
                         setRecoveryManualInput('')
                       }
                     }}
@@ -1699,10 +1753,10 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
                 </div>
                 <p style={{ fontFamily: SERIF, fontSize: 26, fontWeight: 700, color: '#246b52', marginBottom: 16, letterSpacing: '0.08em' }}>復旧完了</p>
                 <p style={{ fontSize: 13, color: '#1c1f1d', lineHeight: 1.9, marginBottom: 8 }}>
-                  {selectedCustomer?.name}様のデータを<br />新端末へ移管しました。
+                  {recoveryRequestId ? <>{selectedCustomer?.name}様の会員情報を<br />お客様の端末につなぎました。</> : <>{selectedCustomer?.name}様のデータを<br />新端末へ移管しました。</>}
                 </p>
                 <p style={{ fontSize: 11, color: '#1c1f1d', lineHeight: 1.7, marginBottom: 32 }}>
-                  新端末でアプリを再読み込みすると<br />チケット・来店履歴が復旧されます。
+                  {recoveryRequestId ? <>お客様の画面が自動で切り替わります。<br />続けてFace IDなどを設定してもらってください。</> : <>新端末でアプリを再読み込みすると<br />チケット・来店履歴が復旧されます。</>}
                 </p>
                 <button
                   onClick={handleRecoveryReset}
@@ -1749,7 +1803,7 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
       )}
 
       {/* ── Recovery confirm modal ── */}
-      {mainTab === 'recovery' && recoveryStep === 'confirm' && selectedCustomer && recoveryNewUserId && (
+      {mainTab === 'recovery' && recoveryStep === 'confirm' && selectedCustomer && (recoveryNewUserId || recoveryRequestId) && (
         <div
           onClick={() => { setRecoveryStep('scan'); setRecoveryError(null) }}
           style={{ position: 'fixed', inset: 0, zIndex: 400, background: 'rgba(28,31,29,0.42)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px 20px' }}
@@ -1762,14 +1816,16 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
             <div style={{ padding: '28px 26px 24px' }}>
               <p style={{ fontSize: 9, letterSpacing: '0.34em', color: '#1c1f1d', marginBottom: 10, textAlign: 'center' }}>復旧の確認</p>
               <p style={{ fontFamily: SERIF, fontSize: 20, fontWeight: 700, color: '#1c1f1d', textAlign: 'center', marginBottom: 22 }}>
-                会員データを復旧します
+                {recoveryRequestId ? 'この端末につなぎます' : '会員データを復旧します'}
               </p>
 
               <div style={{ borderRadius: 14, background: 'rgba(151,115,43,0.04)', border: '1px solid rgba(151,115,43,0.16)', padding: '16px 18px', marginBottom: 16 }}>
                 {([
                   { label: '会員名', value: `${selectedCustomer.name} 様` },
-                  { label: '旧ID',   value: selectedCustomer.user_id.slice(0, 18) + '…' },
-                  { label: '新ID',   value: recoveryNewUserId.slice(0, 18) + '…' },
+                  ...(recoveryNewUserId ? [
+                    { label: '旧ID',   value: selectedCustomer.user_id.slice(0, 18) + '…' },
+                    { label: '新ID',   value: recoveryNewUserId.slice(0, 18) + '…' },
+                  ] : [{ label: '前の端末', value: 'ログインは止まります' }]),
                   { label: '担当',   value: staffId || '未設定' },
                 ] as { label: string; value: string }[]).map(({ label, value }) => (
                   <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingBottom: 8, marginBottom: 8, borderBottom: '1px solid rgba(151,115,43,0.08)' }}>
@@ -1778,7 +1834,7 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
                   </div>
                 ))}
 
-                <div style={{ marginTop: 10 }}>
+                <div style={{ marginTop: 10, display: recoveryRequestId ? 'none' : 'block' }}>
                   <p style={{ fontSize: 10, color: '#1c1f1d', letterSpacing: '0.1em', marginBottom: 8 }}>復旧理由</p>
                   <div style={{ display: 'flex', gap: 6 }}>
                     {['機種変更', 'Safariデータ削除', 'その他'].map(reason => (
@@ -1807,7 +1863,7 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
               )}
 
               <p style={{ fontSize: 11, color: '#1c1f1d', textAlign: 'center', marginBottom: 20, lineHeight: 1.7 }}>
-                旧端末のチケット・来店履歴・使用ログが<br />すべて新端末に移管されます。
+                {recoveryRequestId ? <>会員番号・チケット・ご予約はそのままです。<br />ご本人か確かめてから押してください。</> : <>旧端末のチケット・来店履歴・使用ログが<br />すべて新端末に移管されます。</>}
               </p>
 
               <div style={{ display: 'flex', gap: 10 }}>
@@ -1832,7 +1888,7 @@ export function AdminScreen({ mode = 'issue' }: { mode?: AdminScreenMode }) {
                     cursor: recoveryLoading ? 'default' : 'pointer',
                   }}
                 >
-                  {recoveryLoading ? '移管中…' : '復旧実行'}
+                  {recoveryLoading ? (recoveryRequestId ? 'つないでいます…' : '移管中…') : recoveryRequestId ? '本人です（つなぐ）' : '復旧実行'}
                 </button>
               </div>
             </div>

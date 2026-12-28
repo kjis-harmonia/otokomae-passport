@@ -101,7 +101,8 @@ function fmtLastVisit(dateStr: string): string {
 /** compact：V2.0 の会員QR。会員証と来店時の本人確認の案内だけ（お知らせ・ログイン設定・復旧コードは別の画面） */
 export function PassportCard({ compact = false }: { compact?: boolean } = {}) {
   const storeAccess=useStoreAccess()
-  const storeRequest=useStoreRequest(storeAccess.mode!=='verified'&&storeAccess.mode!=='error')
+  const needsStore=storeAccess.mode==='unverified'||storeAccess.mode==='unauthenticated'
+  const storeRequest=useStoreRequest(needsStore)
   const memberStatus = loadMemberStatus()
   // 端末の会員番号がログインの鍵の会員とずれていたら合わせてから QR を作り直す（11/6：古い状態の端末で QR に別の番号が出た）
   const [, setRepaired] = useState(0)
@@ -164,6 +165,7 @@ export function PassportCard({ compact = false }: { compact?: boolean } = {}) {
   const qrPayload = JSON.stringify({
     type: 'ginjiro-member',
     a: storeRequest.request?.id,
+    n: needsStore && !storeRequest.request ? 1 : undefined, // 本人確認がまだなのに、確認用の番号を用意できていないQR（店舗端末で読み直しを案内）
     userId,   // 完全 ID を必ず保持
     name: memberName,
     reservation: toCurrentReservationQrPayload(currentReservation),

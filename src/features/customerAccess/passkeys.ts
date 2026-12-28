@@ -82,6 +82,12 @@ export async function revokePasskeys(){
   setStoredValue(ONBOARDING_DONE_KEY,false)
   window.dispatchEvent(new Event('ginjiro:customer-session-changed'))
 }
+/** ログインのとき。Face ID 未設定でも端末は「中止」としか教えてくれないので、くり返させずにお店での引き継ぎを伝える（12/28 伊達様：何度押しても入れなかった） */
+export function passkeyLoginMessage(error:unknown){
+  if(error instanceof Error&&['NotAllowedError','AbortError','WebAuthnError'].includes(error.name))return 'ログインできませんでした。Face IDなどをまだ設定していない方は、このボタンでは入れません。お店で会員情報をおつなぎします。'
+  if(error instanceof PasskeyError&&error.code==='passkey_auth_failed'||error instanceof Error&&!supportsPasskeys())return 'この端末のFace IDなどでは、ログインできませんでした。お店で会員情報をおつなぎします。'
+  return passkeyMessage(error)
+}
 export function passkeyMessage(error:unknown){
   if(error instanceof Error&&['NotAllowedError','AbortError','WebAuthnError'].includes(error.name))return '本人確認を中止しました。準備ができたら、もう一度お試しください。'
   // ブラウザの英語のエラー（「Failed to fetch」「Load failed」など）はお客様に出さない（11/10 夜の点検）

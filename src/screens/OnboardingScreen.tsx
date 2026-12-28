@@ -1,6 +1,9 @@
 import {CUSTOMER_ACCESS_ENABLED} from '../features/customerAccess/passkeys'
 import {PasskeyLoginButton} from '../features/customerAccess/CustomerAccess'
 import {loadMemberStatus} from '../utils/storage'
+import {useStoreRequest} from '../features/customerAccess/storeAccess'
+import {QRCodeSVG} from 'qrcode.react'
+import {SHOP_PHONE_TEL} from '../data/wallet'
 import { useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import type { MemberStatus } from '../data/brand'
@@ -171,6 +174,21 @@ function GoldField({
   )
 }
 
+/** アプリを入れ直した・機種変更した方：お店で見せるQR。スタッフが会員を選ぶと、自動でログインになる（12/28：「店頭へ」と言いながら、見せるQRが無かった） */
+function HandoverQr(){
+  const [open,setOpen]=useState(false)
+  const request=useStoreRequest(open,true)
+  if(!open)return <button type="button" className="access-secondary" onClick={()=>setOpen(true)}>Face IDが未設定の方：お店で引き継ぐ</button>
+  return <div className="access-handover" role="group" aria-label="お店で引き継ぐQR">
+    {request.request?<><QRCodeSVG value={JSON.stringify({type:'ginjiro-handover',a:request.request.id})} size={200} level="M" marginSize={2} aria-label="引き継ぎ用QR"/>
+      <p><strong>この画面をスタッフにお見せください</strong></p>
+      <p className="access-hint">前の会員情報を、この端末におつなぎします。チケットもご予約も、そのまま使えます。</p></>
+      :request.error?<><p role="alert" className="access-error">{request.error}</p><button type="button" className="access-secondary" onClick={request.refresh}>もう一度用意する</button></>
+      :<p role="status">QRを用意しています…</p>}
+    <p className="access-hint">ご来店までのご予約は、<a href={SHOP_PHONE_TEL}>お電話</a>でどうぞ。</p>
+  </div>
+}
+
 export function OnboardingScreen({ memberStatus, onDone }: Props) {
   const [step, setStep] = useState<Step>(0)
   const [hasVisitedBefore, setHasVisitedBefore] = useState<boolean | null>(null)
@@ -245,15 +263,16 @@ export function OnboardingScreen({ memberStatus, onDone }: Props) {
       <label htmlFor="access-name">お名前</label><input id="access-name" autoComplete="name" value={name} maxLength={20} required disabled={submitting||authBusy} onChange={event=>setName(event.target.value)}/>
       <label htmlFor="access-phone">電話番号</label><input id="access-phone" type="tel" inputMode="tel" autoComplete="tel" value={phone} maxLength={16} required disabled={submitting||authBusy} onChange={event=>setPhone(event.target.value)}/>
       <fieldset disabled={submitting||authBusy}><legend>銀二郎へのご来店は初めてですか？</legend><div className="access-radio"><label><input type="radio" name="first-visit" required checked={hasVisitedBefore===false} onChange={()=>setHasVisitedBefore(false)}/>初めて</label><label><input type="radio" name="first-visit" required checked={hasVisitedBefore===true} onChange={()=>setHasVisitedBefore(true)}/>来店したことがある</label></div></fieldset>
+      {hasVisitedBefore===true&&<p className="access-hint">このアプリに登録したことがある方は、登録し直さずに、下の「すでに会員の方」へ。チケットが分かれてしまいます。</p>}
       {submitError&&<p role="alert" className="access-error">{submitError}</p>}
       <button className="access-primary" disabled={submitting||authBusy} type="submit">{submitting?'登録しています…':'登録して始める'}</button>
     </form>
     <section className="access-returning" aria-label="すでに会員の方">
       <h2>すでに会員の方</h2>
-      <p className="access-hint">入力なしで、すぐにログインできます。</p>
+      <p className="access-hint">Face IDなどを設定済みなら、入力なしで入れます。</p>
       <PasskeyLoginButton quiet disabled={submitting||authBusy} onBusyChange={setAuthBusy} onSignedIn={()=>onDone(loadMemberStatus())}/>
       {/* 同じ電話番号でも会員は二重にできてしまうので、Face ID の無い会員さんは登録し直さずお店で引き継ぐ */}
-      <p className="access-hint access-note"><span style={{ display: 'inline-block' }}>Face ID を設定していない方は、</span><span style={{ display: 'inline-block' }}>登録し直さずに、</span><span style={{ display: 'inline-block' }}>店頭でスタッフにお声がけください。</span></p>
+      <HandoverQr/>
     </section>
   </main>
 
