@@ -21,7 +21,7 @@ function justRegistered(): boolean {
 }
 
 type Campaign = {
-  id: string; image: string; wide?: boolean; kaikin?: boolean; blackMonday?: boolean; newYear?: boolean; alt: string; label: string; kicker: string; title: string; lead?: string; detail: string[]
+  id: string; image: string; wide?: boolean; kaikin?: boolean; blackMonday?: boolean; newYear?: boolean; tall?: boolean; alt: string; label: string; kicker: string; title: string; lead?: string; detail: string[]
   action?: { text: string; kind: 'johnny'; menuCode: string } | { text: string; kind: 'lineup' | 'gacha' | 'book' }
 }
 
@@ -59,10 +59,10 @@ const GACHA_SOON: Campaign = {
 // 年末年始のお知らせ（12/31 慶一郎さんの絵）：大晦日は1年のお礼、1/1 0:00〜1/3 は休みのお知らせ。1/4 からは自動で Black Monday に戻る。
 //   休みの日は本番の business_closures（1/1〜1/3）と同じ。休みの間はアプリの新しい予約も止まるので「AI予約する」は出さない
 const newYearCampaign = (d: string): Campaign | null => {
-  const base = { image: '/assets/new-year-2027.jpg', alt: '銀二郎App お知らせ。お休み 1月1日（金）〜3日（日）。営業開始 1月4日（月）。お休みの間は、アプリの新しいご予約もお休みします。1月4日（月）の朝8時から受付を開始いたします。', kicker: '', title: '', detail: [] }
+  const base = { image: '/assets/new-year-2027-greeting.jpg', alt: 'あけましておめでとうございます。本年も、よろしくお願いいたします。お休み 1月1日（金）〜3日（日）。営業開始 1月4日（月）。お休みの間は、アプリの新しいご予約もお休みします。1月4日（月）の朝8時から受け付けます。', kicker: '', title: '', detail: [] }
   // 新しい予約の受付（21時まで）が終わったら「AI予約する」は出さない
   if (d === '2026-12-31') return { ...base, id: 'year-end-2026', newYear: true, image: '/assets/year-end-2026.jpg', alt: '2026年もたくさん来てくれてありがとう！', label: '1年のお礼', action: appBookingOpen() ? { text: 'AI予約する', kind: 'book' } : undefined }
-  if (d >= '2027-01-01' && d <= '2027-01-03') return { ...base, id: 'new-year-2027-start', newYear: true, label: '年末年始のお知らせ' }
+  if (d >= '2027-01-01' && d <= '2027-01-03') return { ...base, id: 'new-year-2027-start', newYear: true, tall: true, label: '年末年始のお知らせ' }
   return null
 }
 function pickCampaign(): Campaign | null {
@@ -198,7 +198,7 @@ export function V2Campaign({ onGacha }: { onGacha: () => void }) {
       {open && (
         <motion.div className="v2-campaign" role="dialog" aria-modal="true" aria-label={CAMPAIGN.label} onClick={close}
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
-          <motion.div className={CAMPAIGN.newYear ? 'v2-campaign-body is-ny' : 'v2-campaign-body'} onClick={e => e.stopPropagation()}
+          <motion.div className={CAMPAIGN.newYear ? `v2-campaign-body is-ny${CAMPAIGN.tall ? ' is-tall' : ''}` : 'v2-campaign-body'} onClick={e => e.stopPropagation()}
             initial={reduce ? false : { opacity: 0, y: 16, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={reduce ? undefined : { opacity: 0, y: 8 }}
             transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}>
             {CAMPAIGN.newYear ? <img src={CAMPAIGN.image} alt={CAMPAIGN.alt} /> : CAMPAIGN.blackMonday ? <BlackMondayPoster /> : CAMPAIGN.kaikin ? (
