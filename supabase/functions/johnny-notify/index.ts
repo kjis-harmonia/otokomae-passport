@@ -125,6 +125,26 @@ async function sendPermReturn(): Promise<{ sent: number; delivered: number }> {
   return { sent: (list ?? []).length, delivered }
 }
 
+/** お店からの一斉のお知らせ（12/31）。送ってよいか・誰に送るかは DB が決める。testUser があれば、その人だけに試し送り */
+async function sendBroadcast(id: string, testUser: string | null): Promise<Record<string, unknown>> {
+  let devices = 0, delivered = 0, gone = 0, failed = 0
+  for (let round = 0; round < 100; round++) {
+    const b = await rpc<{ error?: string; title: string; body: string; url: string; ttl: number; subs: Sub[] }>('broadcast_claim_for_sender', { p_secret: SECRET, p_id: id, p_test_user: testUser })
+    if (b.error) return { broadcast: id, error: b.error, devices, delivered, gone, failed }
+    if (!b.subs.length) break
+    const payload = JSON.stringify({ title: b.title, body: b.body, url: b.url, tag: `broadcast-${id}` })
+    const ok: string[] = [], dead: string[] = []
+    await Promise.all(b.subs.map(async s => {
+      try { await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: b.ttl }); ok.push(s.endpoint) }
+      catch (e) { const code = (e as { statusCode?: number }).statusCode; if (code === 404 || code === 410) dead.push(s.endpoint); else { failed++; console.error('[broadcast]', code) } }
+    }))
+    devices += b.subs.length; delivered += ok.length; gone += dead.length
+    await rpc('broadcast_result_for_sender', { p_secret: SECRET, p_id: id, p_ok: ok, p_gone: dead })
+    if (testUser) break
+  }
+  return { broadcast: id, test: !!testUser, devices, delivered, gone, failed }
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('method_not_allowed', { status: 405 })
   if (!SECRET || req.headers.get('x-notify-secret') !== SECRET) return new Response('forbidden', { status: 403 })
@@ -137,6 +157,13 @@ Deno.serve(async (req) => {
   if (body.debug_sub) {
     const d = webpush.generateRequestDetails(body.debug_sub, JSON.stringify({ title: 't', body: 'デバッグ' }), { TTL: 60 })
     return new Response(JSON.stringify({ headers: d.headers, body: btoa(String.fromCharCode(...new Uint8Array(d.body as Uint8Array))) }), { headers: { 'Content-Type': 'application/json' } })
+  }
+  // 一斉のお知らせ：{ "broadcast": "id" }。試し送りは { "broadcast": "id", "only_user": "..." }。
+  //   only_user が変な値のときに全員へ送ってしまわないよう、書いてあるのに文字でなければ断る
+  const cast = body as { broadcast?: unknown; only_user?: unknown }
+  if (cast.broadcast !== undefined) {
+    if (typeof cast.broadcast !== 'string' || !cast.broadcast || ('only_user' in cast && (typeof cast.only_user !== 'string' || !cast.only_user))) return new Response('bad_request', { status: 400 })
+    return new Response(JSON.stringify(await sendBroadcast(cast.broadcast, typeof cast.only_user === 'string' ? cast.only_user : null)), { headers: { 'Content-Type': 'application/json' } })
   }
   if (typeof body.test_user_id === 'string' && body.test_user_id) {
     const subs = await rpc<{ endpoint: string; p256dh: string; auth: string }[]>('notify_subs_for_sender', { p_secret: SECRET, p_user_id: body.test_user_id })
