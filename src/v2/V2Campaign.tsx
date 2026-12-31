@@ -10,6 +10,7 @@ import { requestJohnny } from '../features/johnny/bookingIntent'
 import { ginFlow } from '../utils/env'
 import { getStoredValue, setStoredValue } from '../utils/storage'
 import { GachaShowcase } from './GachaShowcase'
+import { appBookingOpen } from './bookingHours'
 import { useThemeColor } from '../utils/themeColor'
 import { MEMBER_ISSUED_AT_KEY } from '../utils/userId'
 
@@ -20,7 +21,7 @@ function justRegistered(): boolean {
 }
 
 type Campaign = {
-  id: string; image: string; wide?: boolean; kaikin?: boolean; blackMonday?: boolean; alt: string; label: string; kicker: string; title: string; lead?: string; detail: string[]
+  id: string; image: string; wide?: boolean; kaikin?: boolean; blackMonday?: boolean; newYear?: boolean; alt: string; label: string; kicker: string; title: string; lead?: string; detail: string[]
   action?: { text: string; kind: 'johnny'; menuCode: string } | { text: string; kind: 'lineup' | 'gacha' | 'book' }
 }
 
@@ -55,8 +56,19 @@ const GACHA_SOON: Campaign = {
   detail: ['毎日1回無料', 'ハズレなし', 'AI予約で使える'],
   // 解禁日までは中身（ラインナップ）を見せない。ボタンは出さず「閉じる」だけ（11/6 慶一郎さん）
 }
+// 年末年始のお知らせ（12/31 慶一郎さんの絵）：大晦日は1年のお礼、1/1 0:00〜1/3 は休みのお知らせ。1/4 からは自動で Black Monday に戻る。
+//   休みの日は本番の business_closures（1/1〜1/3）と同じ。休みの間はアプリの新しい予約も止まるので「AI予約する」は出さない
+const newYearCampaign = (d: string): Campaign | null => {
+  const base = { image: '/assets/new-year-2027.jpg', alt: '銀二郎App お知らせ。お休み 1月1日（金）〜3日（日）。営業開始 1月4日（月）。お休みの間は、アプリの新しいご予約もお休みします。1月4日（月）の朝8時から受付を開始いたします。', kicker: '', title: '', detail: [] }
+  // 新しい予約の受付（21時まで）が終わったら「AI予約する」は出さない
+  if (d === '2026-12-31') return { ...base, id: 'year-end-2026', newYear: true, image: '/assets/year-end-2026.jpg', alt: '2026年もたくさん来てくれてありがとう！', label: '1年のお礼', action: appBookingOpen() ? { text: 'AI予約する', kind: 'book' } : undefined }
+  if (d >= '2027-01-01' && d <= '2027-01-03') return { ...base, id: 'new-year-2027-start', newYear: true, label: '年末年始のお知らせ' }
+  return null
+}
 function pickCampaign(): Campaign | null {
   const d = jstToday()
+  const newYear = newYearCampaign(d)
+  if (newYear) return newYear
   // 当日も 12:00（launched）までは予告のまま。タイトルは「本日 12:00 ガチャ解禁」・ボタンなし（11/11）
   if (d === GACHA_OPENS && !launched() && !isStaging()) return { ...GACHA_SOON, id: 'gacha-2026-11-today', title: `本日 ${launchHm()} ガチャ解禁` }
   if (d < GACHA_OPENS) return GACHA_SOON
@@ -137,7 +149,8 @@ function Kaikin({ reduce }: { reduce: boolean | null }) {
     </div>
   )
 }
-const HIDE_KEY = 'ginjiro_campaign_hidden'
+// 年末年始は別の場所に覚える（同じ場所だと、Black Monday を止めた方に 1/4 からまた出てしまう）
+const HIDE_KEY = CAMPAIGN.newYear ? 'ginjiro_new_year_hidden' : 'ginjiro_campaign_hidden'
 let shownThisLaunch = false
 
 export function V2Campaign({ onGacha }: { onGacha: () => void }) {
@@ -185,10 +198,10 @@ export function V2Campaign({ onGacha }: { onGacha: () => void }) {
       {open && (
         <motion.div className="v2-campaign" role="dialog" aria-modal="true" aria-label={CAMPAIGN.label} onClick={close}
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
-          <motion.div className="v2-campaign-body" onClick={e => e.stopPropagation()}
+          <motion.div className={CAMPAIGN.newYear ? 'v2-campaign-body is-ny' : 'v2-campaign-body'} onClick={e => e.stopPropagation()}
             initial={reduce ? false : { opacity: 0, y: 16, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={reduce ? undefined : { opacity: 0, y: 8 }}
             transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}>
-            {CAMPAIGN.blackMonday ? <BlackMondayPoster /> : CAMPAIGN.kaikin ? (
+            {CAMPAIGN.newYear ? <img src={CAMPAIGN.image} alt={CAMPAIGN.alt} /> : CAMPAIGN.blackMonday ? <BlackMondayPoster /> : CAMPAIGN.kaikin ? (
               <div className="v2-kaikin" style={{ backgroundImage: `url(${CAMPAIGN.image})` }}><Kaikin reduce={reduce} /></div>
             ) : (
               <>
@@ -200,7 +213,7 @@ export function V2Campaign({ onGacha }: { onGacha: () => void }) {
               </>
             )}
             {CAMPAIGN.lead && <p className="v2-campaign-lead">{CAMPAIGN.lead}</p>}
-            <p className="v2-campaign-detail">{CAMPAIGN.detail.map(d => <span key={d}>{d}</span>)}</p>
+            {CAMPAIGN.detail.length > 0 && <p className="v2-campaign-detail">{CAMPAIGN.detail.map(d => <span key={d}>{d}</span>)}</p>}
             {CAMPAIGN.action && <button type="button" className={CAMPAIGN.blackMonday ? 'v2-campaign-go is-bm' : 'v2-campaign-go'} onClick={act}>{CAMPAIGN.action.text}</button>}
             <div className="v2-campaign-foot">
               <label className="v2-campaign-hide">

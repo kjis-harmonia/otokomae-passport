@@ -8,7 +8,7 @@ const LOCAL_KEYS = [
   'ginjiro_guide_seen_customer', 'ginjiro_first_guide',
   'ginjiro_usual_menu', 'ginjiro_usual_staff', 'ginjiro_usual_members',
   'ginjiro_companion_reservations', 'ginjiro_companion_names', 'ginjiro_next_reservation',
-  'ginjiro_johnny_ai_count', 'ginjiro_campaign_hidden', 'otokomae_gacha_date', 'otokomae_gacha_result',
+  'ginjiro_johnny_ai_count', 'ginjiro_campaign_hidden', 'ginjiro_new_year_hidden', 'otokomae_gacha_date', 'otokomae_gacha_result',
 ]
 
 export async function resetStagingTester(): Promise<void> {
