@@ -643,6 +643,9 @@ html:has(.v2-home), body:has(.v2-home) { background: #f9f8f3; height: 100%; over
 /* 年末年始のお知らせ（12/31）：文字入りの絵なので、左右は切らない */
 .v2-campaign-body.is-ny { width: min(100%, clamp(256px, calc((100dvh - 200px) * .75), 400px)); }
 .v2-campaign-body.is-ny img { aspect-ratio: 1086 / 1448; }
+/* 縦長の絵（1/1〜1/3）：「閉じる」まで1画面におさめる */
+.v2-campaign-body.is-tall { width: min(100%, clamp(240px, calc((100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 110px) * 0.5628), 400px)); }
+.v2-campaign-body.is-tall img { aspect-ratio: 941 / 1672; }
 .v2-campaign-go { height: 54px; margin-top: 6px; border: 0; border-radius: 27px; background: #f8f6f1; color: #1d1915; font: 600 16px/1 var(--v2-sans); letter-spacing: .04em; cursor: pointer; }
 /* Black Monday の「AI予約する」は真っ白（11/18 慶一郎さん） */
 .v2-campaign-go.is-bm { background: #fff; color: #000; }
